@@ -3,125 +3,134 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AR 360° Sun Track & Floor Shadow Scanner</title>
+  <title>Solar Twin · 360° AR Union Shadow & Dual-Dome</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #041014; color: #e2f1f4; touch-action: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #030b0f; color: #e6f4f8; touch-action: none; }
 
     #camVideo {
       position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
-      background: radial-gradient(circle at 50% 35%, #123647 0%, #071b24 65%, #040d11 100%);
+      background: radial-gradient(circle at 50% 30%, #0d2b3b 0%, #04121a 60%, #02080b 100%);
+      transition: opacity 0.25s;
     }
+    #camVideo.hidden { opacity: 0.08; }
     #glCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
 
-    /* Two Transparent Coaxial Focus Circles (Parallax / Alignment Lock) */
-    #reticleFixed {
-      position: fixed; left: 50%; top: 50%; width: 82px; height: 82px;
+    /* Center Precision Reticle (Only in Inner AR POV) */
+    #reticle {
+      position: fixed; left: 50%; top: 50%; width: 64px; height: 64px;
       transform: translate(-50%, -50%); border-radius: 50%; z-index: 5; pointer-events: none;
-      border: 2px solid rgba(255, 255, 255, 0.72);
-      box-shadow: 0 0 0 1px rgba(0,0,0,0.35), inset 0 0 18px rgba(255,255,255,0.06);
+      border: 1.5px solid rgba(56, 189, 248, 0.78);
+      box-shadow: 0 0 0 1px rgba(0,0,0,0.45), inset 0 0 14px rgba(56,189,248,0.12);
+      transition: opacity 0.2s;
     }
-    #reticleFixed::after {
-      content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
-      transform: translate(-50%, -50%); border-radius: 50%; background: rgba(255,255,255,0.9);
+    #reticle::before, #reticle::after {
+      content: ""; position: absolute; background: rgba(255,255,255,0.85);
     }
-    #reticleFloat {
-      position: fixed; left: 50%; top: 50%; width: 60px; height: 60px;
-      transform: translate(-50%, -50%); border-radius: 50%; z-index: 6; pointer-events: none;
-      border: 2.5px solid rgba(56, 189, 248, 0.92);
-      background: rgba(56, 189, 248, 0.08);
-      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-    }
-    #reticleFloat.aligned {
-      border-color: rgba(16, 185, 129, 0.98);
-      background: rgba(16, 185, 129, 0.14);
-      box-shadow: 0 0 22px rgba(16, 185, 129, 0.6);
-    }
-    #reticleFloat.warn {
-      border-color: rgba(250, 204, 21, 0.95);
-      background: rgba(250, 204, 21, 0.1);
-    }
+    #reticle::before { left: 50%; top: 50%; width: 14px; height: 1.5px; transform: translate(-50%, -50%); }
+    #reticle::after  { left: 50%; top: 50%; width: 1.5px; height: 14px; transform: translate(-50%, -50%); }
+    #reticle.hidden { opacity: 0; }
 
-    /* Top Minimal HUD */
+    /* Top Glass Telemetry Pill */
     .topbar {
       position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 20;
-      display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
-      background: rgba(6, 20, 25, 0.86); border: 1px solid rgba(56, 189, 248, 0.35);
-      border-radius: 99px; padding: 7px 14px; backdrop-filter: blur(12px);
-      white-space: nowrap; font-size: 11.5px; box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(5, 16, 22, 0.82); border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 999px; padding: 7px 14px; backdrop-filter: blur(14px);
+      font-size: 11px; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
     }
-    .badge { font-weight: 800; letter-spacing: 0.2px; }
-    .badge.ok { color: #34d399; }
-    .badge.off { color: #facc15; }
-    .sep { width: 1px; height: 15px; background: rgba(255,255,255,0.2); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
+    .dot.wait { background: #facc15; box-shadow: 0 0 8px #facc15; }
+    .sep { width: 1px; height: 14px; background: rgba(255,255,255,0.18); }
 
-    /* Non-blocking hint pill */
-    .hint {
-      position: fixed; bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
-      left: 50%; transform: translateX(-50%); z-index: 15;
-      background: rgba(6, 20, 25, 0.8); border: 1px solid rgba(255,255,255,0.12);
-      border-radius: 99px; padding: 6px 14px; font-size: 11px; color: #bae6fd;
-      white-space: nowrap; pointer-events: none; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+    /* Bottom Glass Control Deck */
+    .deck {
+      position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 20;
+      width: min(94vw, 440px);
+      background: rgba(5, 16, 22, 0.88); border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 20px; padding: 10px 12px; backdrop-filter: blur(16px);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+      display: flex; flex-direction: column; gap: 8px;
     }
-
-    /* Bottom Action Dock */
-    .dock {
-      position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 20;
-      display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
-      background: rgba(6, 20, 25, 0.9); border: 1px solid rgba(255,255,255,0.18);
-      border-radius: 99px; padding: 8px 12px; backdrop-filter: blur(12px);
-      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-    }
+    .row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
     button {
-      border: none; border-radius: 99px; padding: 10px 15px; font-size: 12.5px; font-weight: 800;
-      cursor: pointer; white-space: nowrap;
+      flex: 1; border: none; border-radius: 12px; padding: 9px 10px;
+      font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap;
+      transition: transform 0.08s, opacity 0.15s;
     }
-    #btnStart { background: #38bdf8; color: #041215; }
-    #btnStart.ready { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56,189,248,0.45); }
-    #btnMark { background: #10b981; color: #041215; }
-    #btnClear { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45); }
+    button:active { transform: scale(0.96); }
+    .b-primary { background: #38bdf8; color: #031016; }
+    .b-mark    { background: #10b981; color: #031016; }
+    .b-toggle  { background: rgba(255,255,255,0.1); color: #e2f1f4; border: 1px solid rgba(255,255,255,0.16); }
+    .b-toggle.active { background: rgba(56,189,248,0.24); color: #7dd3fc; border-color: #38bdf8; }
+    .b-clear   { flex: 0.55; background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+
+    /* Month / Hour Sliders */
+    .sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 2px; }
+    .sl-box { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #94a3b8; }
+    .sl-box span b { color: #e2f1f4; }
+    input[type="range"] { width: 100%; accent-color: #38bdf8; height: 18px; }
+    .legend { font-size: 9.5px; color: #94a3b8; text-align: center; letter-spacing: 0.2px; }
+    .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 3px 0 7px; vertical-align: middle; }
   </style>
 </head>
 <body>
 
   <video id="camVideo" autoplay playsinline muted webkit-playsinline></video>
   <canvas id="glCanvas"></canvas>
-
-  <!-- Two Transparent Coaxial Focus Circles -->
-  <div id="reticleFixed"></div>
-  <div id="reticleFloat"></div>
+  <div id="reticle"></div>
 
   <div class="topbar">
-    <span id="alignBadge" class="badge off">ALIGN CIRCLES</span>
+    <span class="dot wait" id="gpsDot"></span>
+    <span id="gpsLbl">12.92°N, 80.22°E</span>
     <div class="sep"></div>
-    <span id="headingLbl">AZ: 180° · EL: 14°</span>
+    <span id="angLbl">AZ 180° · EL 18°</span>
     <div class="sep"></div>
-    <span id="obsLbl">0 Obs</span>
+    <span id="freeLbl">Free: 100%</span>
   </div>
 
-  <div class="hint" id="hint">Tap "Start AR" for live camera + gyro (or drag to look around).</div>
-
-  <div class="dock">
-    <button id="btnStart">Start AR</button>
-    <button id="btnMark">Mark Obstacle</button>
-    <button id="btnClear">Clear</button>
+  <div class="deck">
+    <div class="row">
+      <button id="btnStart" class="b-primary">Start Live AR</button>
+      <button id="btnMark" class="b-mark">+ Mark Edge</button>
+      <button id="btnView" class="b-toggle">Outer Dome</button>
+      <button id="btnClear" class="b-clear">↺</button>
+    </div>
+    <div class="row">
+      <button id="btnUnion" class="b-toggle active">Union Shadow (All Year)</button>
+      <button id="btnSingle" class="b-toggle">Live Slider Shadow</button>
+    </div>
+    <div class="sliders">
+      <div class="sl-box">
+        <span>Month: <b id="mTxt">DEC</b></span>
+        <input id="slMonth" type="range" min="0" max="11" value="11" />
+      </div>
+      <div class="sl-box">
+        <span>Hour: <b id="hTxt">3:00 PM</b></span>
+        <input id="slHour" type="range" min="9" max="16" step="0.5" value="15" />
+      </div>
+    </div>
+    <div class="legend">
+      <i style="background:#10b981"></i>Shadow-Free (Solar OK)
+      <i style="background:#60a5fa"></i>1–2 Mo Shade
+      <i style="background:#0f172a;border:1px solid #38bdf8"></i>All-Year Shade
+    </div>
   </div>
 
 <script>
-// ==================== SOLAR CONFIG (CHENNAI 13°N) ====================
-const LAT_DEG = 12.9196;
-const EYE_HEIGHT_M = 1.5;
-const FLOOR_MAX_R = 14.0;
-const DOME_R = 24.0;
+// ==================== SOLAR & LOCATION CORE ====================
+let LAT_DEG = 12.9196, LON_DEG = 80.2200;
+const MONTH_NAMES = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const MONTH_DECL  = [-20.9, -13.0, -2.4, 9.4, 18.8, 23.1, 21.2, 13.5, 2.2, -9.6, -18.9, -23.0];
 
-const MONTHS = [
-  { label: 'DEC', decl: -23.44, color: 0x38bdf8, css: '#38bdf8' }, // Winter Solstice
-  { label: 'MAR', decl: 0.0,    color: 0xfacc15, css: '#facc15' }, // Equinox (Mar/Sep)
-  { label: 'JUN', decl: 23.44,  color: 0xfb923c, css: '#fb923c' }  // Summer Solstice
-];
+const FLOOR_SIZE_M = 16;   // 16m × 16m terrace floor grid
+const INNER_R = 14;        // Local 360° obstacle scan dome radius
+const OUTER_R = 34;        // Overall GPS site solar dome radius
+const EYE_H = 1.5;
 
-function getSunPos(latDeg, declDeg, hour) {
+// Standard solar azimuth (0=N, 90=E, 180=S, 270=W) & altitude (deg)
+function sunPos(latDeg, declDeg, hour) {
   const lat = latDeg * Math.PI / 180;
   const dec = declDeg * Math.PI / 180;
   const ha = (hour - 12) * 15 * Math.PI / 180;
@@ -134,299 +143,353 @@ function getSunPos(latDeg, declDeg, hour) {
 }
 
 function azAltToVec3(azDeg, altDeg, r) {
-  const az = azDeg * Math.PI / 180;
-  const alt = altDeg * Math.PI / 180;
-  return new THREE.Vector3(
-    r * Math.cos(alt) * Math.sin(az),
-    r * Math.sin(alt),
-    -r * Math.cos(alt) * Math.cos(az)
-  );
+  const az = azDeg * Math.PI / 180, alt = altDeg * Math.PI / 180;
+  return new THREE.Vector3(r * Math.cos(alt) * Math.sin(az), r * Math.sin(alt), -r * Math.cos(alt) * Math.cos(az));
 }
 
-// ==================== THREE.JS SCENE (SAFE MOBILE INIT) ====================
+// ==================== THREE.JS SCENE ====================
 const canvas = document.getElementById('glCanvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 300);
-camera.position.set(0, EYE_HEIGHT_M, 0);
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 400);
+camera.position.set(0, EYE_H, 0);
 
-// Subtle atmospheric dome ring for spatial depth
-const horizonRing = new THREE.Mesh(
-  new THREE.RingGeometry(DOME_R - 0.15, DOME_R + 0.15, 96),
-  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+// Lights for depth on 3D buildings & dome
+scene.add(new THREE.AmbientLight(0xbbe6f8, 0.85));
+const dirLight = new THREE.DirectionalLight(0xfff4d6, 1.1);
+dirLight.position.set(20, 40, 15);
+scene.add(dirLight);
+
+// Outer Site Solar Dome Wireframe (Translucent architectural dome)
+const outerDomeGroup = new THREE.Group();
+scene.add(outerDomeGroup);
+const outerSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(OUTER_R, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.1 })
 );
-horizonRing.rotation.x = -Math.PI / 2;
-horizonRing.position.y = 0.02;
-scene.add(horizonRing);
+outerDomeGroup.add(outerSphere);
 
-// 1m x 1m Floating Floor Reference Grid (y = 0)
-const grid = new THREE.GridHelper(24, 24, 0x38bdf8, 0x64748b);
-grid.position.y = 0;
-grid.material.opacity = 0.45;
+// Outer ground ring
+const siteGround = new THREE.Mesh(
+  new THREE.RingGeometry(FLOOR_SIZE_M * 0.52, OUTER_R, 72),
+  new THREE.MeshBasicMaterial({ color: 0x071b24, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+);
+siteGround.rotation.x = -Math.PI / 2;
+siteGround.position.y = -0.04;
+outerDomeGroup.add(siteGround);
+
+// Real-Time Shadow Floor Plane (CanvasTexture for true optical Union Shadows)
+const shadowCanvas = document.createElement('canvas');
+shadowCanvas.width = 512; shadowCanvas.height = 512;
+const sctx = shadowCanvas.getContext('2d');
+const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+shadowTex.anisotropy = 4;
+
+const floorPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(FLOOR_SIZE_M, FLOOR_SIZE_M),
+  new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.88 })
+);
+floorPlane.rotation.x = -Math.PI / 2;
+floorPlane.position.y = 0.01;
+scene.add(floorPlane);
+
+// Crisp 1m Grid overlay on top of the floor plane
+const grid = new THREE.GridHelper(FLOOR_SIZE_M, FLOOR_SIZE_M, 0x38bdf8, 0x94a3b8);
+grid.position.y = 0.025;
+grid.material.opacity = 0.35;
 grid.material.transparent = true;
 scene.add(grid);
 
-const floorRing = new THREE.Mesh(
-  new THREE.RingGeometry(4.94, 5.02, 72),
-  new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
-);
-floorRing.rotation.x = -Math.PI / 2;
-floorRing.position.y = 0.015;
-scene.add(floorRing);
+// Inner 360° Horizon Obstacles & Blocked Sun-Track Groups
+const obstacleGroup = new THREE.Group();
+const trackGroup = new THREE.Group();
+scene.add(obstacleGroup);
+scene.add(trackGroup);
 
-// Crisp high-DPI pill labels
-function makePillSprite(text, color = '#ffffff', bg = 'rgba(6,20,25,0.78)', scale = 1.0) {
-  const c = document.createElement('canvas'); c.width = 320; c.height = 88;
+// Live Sun Orb
+const sunOrb = new THREE.Mesh(
+  new THREE.SphereGeometry(0.95, 20, 20),
+  new THREE.MeshBasicMaterial({ color: 0xfde047 })
+);
+scene.add(sunOrb);
+
+// Cardinal Sprites
+function makeLabel(txt, col = '#38bdf8') {
+  const c = document.createElement('canvas'); c.width = 160; c.height = 64;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = bg;
-  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(8, 10, 304, 68, 34); ctx.fill(); }
-  else ctx.fillRect(8, 10, 304, 68);
-  ctx.strokeStyle = color; ctx.lineWidth = 3;
-  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(8, 10, 304, 68, 34); ctx.stroke(); }
-  ctx.font = '800 32px -apple-system, sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff'; ctx.fillText(text, 160, 45);
-  const tex = new THREE.CanvasTexture(c);
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-  const sp = new THREE.Sprite(mat);
-  sp.scale.set(scale * 2.5, scale * 0.68, 1);
+  ctx.font = '800 32px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = col; ctx.fillText(txt, 80, 32);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+  sp.scale.set(3.2, 1.3, 1);
   return sp;
 }
-
-[['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([lbl, az]) => {
-  const sp = makePillSprite(lbl, '#38bdf8', 'rgba(6,20,25,0.75)', 0.9);
-  sp.position.copy(azAltToVec3(az, 3, 18));
+[['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([t, az]) => {
+  const sp = makeLabel(t, t === 'N' ? '#fb7185' : '#7dd3fc');
+  sp.position.copy(azAltToVec3(az, 3, OUTER_R * 0.92));
   scene.add(sp);
 });
 
-// ==================== VOLUMETRIC FLOATING 9AM–4PM SUN TRACKS ====================
-const trackGroup = new THREE.Group();
-scene.add(trackGroup);
+// ==================== STATE & 360° HORIZON PROFILE ====================
+const horizonAlt = new Float32Array(72); // 72 bins × 5°
+let viewMode = 'inner';   // 'inner' | 'outer'
+let shadowMode = 'union'; // 'union' | 'single'
+let selMonth = 11, selHour = 15;
 
-MONTHS.forEach(m => {
-  const pts = [];
-  for (let h = 9; h <= 16; h += 0.2) {
-    const s = getSunPos(LAT_DEG, m.decl, h);
-    if (s.altDeg > 0) pts.push(azAltToVec3(s.azDeg, s.altDeg, DOME_R));
-  }
-  if (pts.length > 2) {
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const tubeGeo = new THREE.TubeGeometry(curve, 64, 0.14, 8, false);
-    const tubeMat = new THREE.MeshBasicMaterial({ color: m.color, transparent: true, opacity: 0.9 });
-    trackGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
-  }
+// Build glowing sun-path ribbons on BOTH inner & outer domes aligned 1:1
+function rebuildSunTracks() {
+  while (trackGroup.children.length) trackGroup.remove(trackGroup.children[0]);
+  const keyMonths = [
+    { decl: -23.0, col: 0x38bdf8 }, // Winter (Dec)
+    { decl: 0.0,   col: 0xfacc15 }, // Equinox (Mar/Sep)
+    { decl: 23.1,  col: 0xfb923c }  // Summer (Jun)
+  ];
 
-  // Hour glowing beads & labels
-  [9, 10, 11, 12, 13, 14, 15, 16].forEach(h => {
-    const s = getSunPos(LAT_DEG, m.decl, h);
-    if (s.altDeg <= 0) return;
-    const p = azAltToVec3(s.azDeg, s.altDeg, DOME_R);
-    const isMajor = (h === 9 || h === 12 || h === 16);
-    const bead = new THREE.Mesh(
-      new THREE.SphereGeometry(isMajor ? 0.36 : 0.2, 12, 12),
-      new THREE.MeshBasicMaterial({ color: m.color })
-    );
-    bead.position.copy(p);
-    trackGroup.add(bead);
+  // Outer volumetric sun tracks (matched 1:1 with inner angles)
+  keyMonths.forEach(m => {
+    const pts = [];
+    for (let h = 6.5; h <= 17.5; h += 0.2) {
+      const s = sunPos(LAT_DEG, m.decl, h);
+      if (s.altDeg > 0) pts.push(azAltToVec3(s.azDeg, s.altDeg, OUTER_R * 0.98));
+    }
+    if (pts.length > 2) {
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.22, 8, false);
+      trackGroup.add(new THREE.Mesh(tube, new THREE.MeshBasicMaterial({ color: m.col, transparent: true, opacity: 0.85 })));
+    }
 
-    if (isMajor) {
-      const hrStr = h > 12 ? `${h - 12}PM` : (h === 12 ? '12PM' : `${h}AM`);
-      const sp = makePillSprite(`${m.label} ${hrStr}`, m.css, 'rgba(6,20,25,0.82)', 0.65);
-      sp.position.copy(p).add(new THREE.Vector3(0, 1.15, 0));
-      trackGroup.add(sp);
+    // Highlight exact 9AM–4PM segments blocked by scanned 360° obstacles in RED
+    for (let h = 9; h <= 16; h += 0.25) {
+      const s = sunPos(LAT_DEG, m.decl, h);
+      if (s.altDeg <= 0) continue;
+      const bin = Math.floor((((s.azDeg % 360) + 360) % 360) / 5) % 72;
+      if (s.altDeg < horizonAlt[bin]) {
+        const blk = new THREE.Mesh(
+          new THREE.SphereGeometry(0.45, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xef4444 })
+        );
+        blk.position.copy(azAltToVec3(s.azDeg, s.altDeg, INNER_R * 0.98));
+        trackGroup.add(blk);
+      }
     }
   });
-});
 
-// ==================== 360° HORIZON PROFILE & BLUE FLOOR SHADOW POLYGONS ====================
-const horizonAlt = new Float32Array(72); // 5° bins (0°..355°)
-const obstacleGroup = new THREE.Group();
-const shadowGroup = new THREE.Group();
-scene.add(obstacleGroup);
-scene.add(shadowGroup);
+  // Position current solar orb for selected Month/Hour
+  const curSun = sunPos(LAT_DEG, MONTH_DECL[selMonth], selHour);
+  if (curSun.altDeg > 0) {
+    sunOrb.visible = true;
+    sunOrb.position.copy(azAltToVec3(curSun.azDeg, curSun.altDeg, OUTER_R * 0.98));
+  } else {
+    sunOrb.visible = false;
+  }
+}
 
-function rebuildObstaclesAndShadows() {
+// Build translucent 3D obstacle walls from the 360° horizon scan
+function rebuildObstacles() {
   while (obstacleGroup.children.length) obstacleGroup.remove(obstacleGroup.children[0]);
-  while (shadowGroup.children.length) shadowGroup.remove(shadowGroup.children[0]);
-
-  let obsCount = 0;
   for (let b = 0; b < 72; b++) {
     const el = horizonAlt[b];
-    if (el <= 1) continue;
-    obsCount++;
+    if (el <= 1.5) continue;
     const az = b * 5 + 2.5;
-    const p = azAltToVec3(az, el, DOME_R - 1.5);
+    const hM = Math.max(0.5, Math.tan(el * Math.PI / 180) * INNER_R);
+    const rad = az * Math.PI / 180;
     const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(1.5, Math.max(0.6, p.y), 0.35),
-      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.38 })
+      new THREE.BoxGeometry(INNER_R * 0.095, hM, 0.35),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b, emissive: 0x0f172a, transparent: true, opacity: 0.72, roughness: 0.6
+      })
     );
-    wall.position.set(p.x, p.y / 2, p.z);
-    wall.lookAt(0, p.y / 2, 0);
+    wall.position.set(Math.sin(rad) * INNER_R, hM / 2, -Math.cos(rad) * INNER_R);
+    wall.lookAt(0, hM / 2, 0);
     obstacleGroup.add(wall);
   }
-  document.getElementById('obsLbl').textContent = `${obsCount} Obs`;
+}
 
-  // Blue Shadow Polygons stamped on the floor grid with Month + Hour
-  MONTHS.forEach(m => {
-    for (let h = 9; h <= 16; h++) {
-      const s = getSunPos(LAT_DEG, m.decl, h);
-      if (s.altDeg <= 2) continue;
-      const bin = Math.floor((((s.azDeg % 360) + 360) % 360) / 5) % 72;
-      if (s.altDeg >= horizonAlt[bin]) continue;
+// TRUE UNION SHADOW & LIVE SLIDER SHADOW RENDERER ON FLOOR CANVAS
+function rebuildFloorShadow() {
+  const W = shadowCanvas.width, H = shadowCanvas.height;
+  sctx.clearRect(0, 0, W, H);
 
-      const shAz = ((s.azDeg + 180) % 360) * Math.PI / 180;
-      const len = Math.min(FLOOR_MAX_R, EYE_HEIGHT_M / Math.tan(s.altDeg * Math.PI / 180) + 2.2);
-      const halfW = 0.72;
-      const dx = Math.sin(shAz), dz = -Math.cos(shAz);
-      const px = -dz, pz = dx;
+  // Base shadow-free green solar zone
+  sctx.fillStyle = 'rgba(16, 185, 129, 0.24)';
+  sctx.fillRect(0, 0, W, H);
 
-      const shape = new THREE.Shape();
-      shape.moveTo(px * halfW, -pz * halfW);
-      shape.lineTo(-px * halfW, pz * halfW);
-      shape.lineTo(dx * len - px * (halfW * 1.35), -(dz * len - pz * (halfW * 1.35)));
-      shape.lineTo(dx * len + px * (halfW * 1.35), -(dz * len + pz * (halfW * 1.35)));
-      shape.closePath();
+  const cx = W / 2, cy = H / 2;
+  const pxPerM = W / FLOOR_SIZE_M;
 
-      const geo = new THREE.ShapeGeometry(shape);
-      geo.rotateX(-Math.PI / 2);
-      const poly = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-        color: 0x2563eb, transparent: true, opacity: 0.42, side: THREE.DoubleSide
-      }));
-      poly.position.y = 0.04;
-      shadowGroup.add(poly);
+  // Cast shadow polygon from an azimuth/altitude into the floor plane
+  const drawRayShadow = (azDeg, altDeg, alpha) => {
+    const shAz = ((azDeg + 180) % 360) * Math.PI / 180;
+    const lenM = Math.min(FLOOR_SIZE_M * 0.85, EYE_H / Math.tan(Math.max(4, altDeg) * Math.PI / 180) + 1.8);
+    const dx = Math.sin(shAz), dz = -Math.cos(shAz);
+    const px = -dz, pz = dx;
+    const hw = 0.85 * pxPerM;
+    const ex = cx + dx * lenM * pxPerM, ey = cy + dz * lenM * pxPerM;
 
-      const hrStr = h > 12 ? `${h - 12}PM` : (h === 12 ? '12PM' : `${h}AM`);
-      const sp = makePillSprite(`${m.label} ${hrStr}`, '#60a5fa', 'rgba(30, 58, 138, 0.9)', 0.5);
-      const mid = Math.min(FLOOR_MAX_R - 1, len * 0.62);
-      sp.position.set(dx * mid, 0.35, dz * mid);
-      shadowGroup.add(sp);
+    sctx.beginPath();
+    sctx.moveTo(cx + px * hw, cy + pz * hw);
+    sctx.lineTo(cx - px * hw, cy - pz * hw);
+    sctx.lineTo(ex - px * hw * 1.4, ey - pz * hw * 1.4);
+    sctx.lineTo(ex + px * hw * 1.4, ey + pz * hw * 1.4);
+    sctx.closePath();
+    sctx.fillStyle = `rgba(15, 23, 42, ${alpha})`;
+    sctx.fill();
+  };
+
+  let totalSamples = 0, blockedSamples = 0;
+
+  if (shadowMode === 'union') {
+    // Clubbing EVERY month (12) × EVERY hour (9–16): darker = all-year shade, lighter = 1-month shade
+    for (let m = 0; m < 12; m++) {
+      for (let h = 9; h <= 16; h += 0.5) {
+        totalSamples++;
+        const s = sunPos(LAT_DEG, MONTH_DECL[m], h);
+        if (s.altDeg <= 2) continue;
+        const bin = Math.floor((((s.azDeg % 360) + 360) % 360) / 5) % 72;
+        if (s.altDeg < horizonAlt[bin]) {
+          blockedSamples++;
+          drawRayShadow(s.azDeg, s.altDeg, 0.085); // Optical accumulation!
+        }
+      }
     }
-  });
+  } else {
+    // Crisp single-hour shadow controlled by the Month + Hour slider
+    const s = sunPos(LAT_DEG, MONTH_DECL[selMonth], selHour);
+    const bin = Math.floor((((s.azDeg % 360) + 360) % 360) / 5) % 72;
+    totalSamples = 1;
+    if (s.altDeg > 2 && s.altDeg < horizonAlt[bin]) {
+      blockedSamples = 1;
+      drawRayShadow(s.azDeg, s.altDeg, 0.68);
+    }
+  }
+
+  shadowTex.needsUpdate = true;
+  const pct = totalSamples > 0 ? Math.round((1 - blockedSamples / totalSamples) * 100) : 100;
+  document.getElementById('freeLbl').textContent = `Free: ${pct}%`;
 }
 
-// ==================== SMOOTH GYRO + TWO COAXIAL FOCUS CIRCLES ====================
-let targetYaw = 180, targetPitch = 14, targetRoll = 0;
-let curYaw = 180, curPitch = 14, curRoll = 0;
+// ==================== ZERO-LAG QUATERNION DEVICE ORIENTATION ====================
+const zee = new THREE.Vector3(0, 0, 1);
+const euler = new THREE.Euler();
+const q0 = new THREE.Quaternion();
+const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
 let gyroActive = false;
+let orbitYaw = 215, orbitPitch = 34;
 
-const reticleFloat = document.getElementById('reticleFloat');
-const alignBadge = document.getElementById('alignBadge');
-const headingLbl = document.getElementById('headingLbl');
-const hintEl = document.getElementById('hint');
-
-function angleLerp(a, b, t) {
-  let d = ((b - a + 540) % 360) - 180;
-  return a + d * t;
-}
-
-function updateLoop() {
-  requestAnimationFrame(updateLoop);
-
-  // Smooth damping prevents mobile compass jitter
-  curYaw = angleLerp(curYaw, targetYaw, 0.18);
-  curPitch = curPitch + (targetPitch - curPitch) * 0.18;
-  curRoll = curRoll + (targetRoll - curRoll) * 0.18;
-
-  camera.rotation.order = 'YXZ';
-  camera.rotation.y = -(curYaw * Math.PI / 180);
-  camera.rotation.x = Math.max(-85, Math.min(85, curPitch)) * Math.PI / 180;
-  camera.rotation.z = -(curRoll * Math.PI / 180);
-
-  // Two-circle parallax lock: floats off-center whenever phone tilts/rolls
-  const dx = Math.max(-44, Math.min(44, curRoll * 2.4));
-  const dy = Math.max(-18, Math.min(18, (gyroActive ? 0 : 0)));
-  reticleFloat.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-
-  const aligned = Math.abs(curRoll) <= 5.5;
-  reticleFloat.classList.toggle('aligned', aligned);
-  reticleFloat.classList.toggle('warn', !aligned);
-  alignBadge.textContent = aligned ? 'ALIGNED ✓' : `TILT ${curRoll.toFixed(0)}°`;
-  alignBadge.className = aligned ? 'badge ok' : 'badge off';
-
-  const azDisp = ((Math.round(curYaw) % 360) + 360) % 360;
-  headingLbl.textContent = `AZ: ${azDisp}° · EL: ${Math.round(curPitch)}°`;
-
-  renderer.render(scene, camera);
-}
-
-function handleOrientation(e) {
-  if (e.alpha === null || e.beta === null) return;
+function applyQuaternionOrientation(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
   gyroActive = true;
-  targetYaw = (typeof e.webkitCompassHeading === 'number') ? e.webkitCompassHeading : (360 - e.alpha);
-  targetPitch = e.beta - 90;
-  targetRoll = e.gamma || 0;
+  if (viewMode !== 'inner') return;
+
+  const alpha = THREE.MathUtils.degToRad(e.alpha);
+  const beta  = THREE.MathUtils.degToRad(e.beta);
+  const gamma = THREE.MathUtils.degToRad(e.gamma);
+  const orient = window.orientation ? THREE.MathUtils.degToRad(window.orientation) : 0;
+
+  euler.set(beta, alpha, -gamma, 'YXZ');
+  camera.quaternion.setFromEuler(euler);
+  camera.quaternion.multiply(q1);
+  camera.quaternion.multiply(q0.setFromAxisAngle(zee, -orient));
+  camera.position.set(0, EYE_H, 0);
+
+  // Extract display azimuth/elevation directly from camera forward vector
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const az = ((Math.atan2(fwd.x, -fwd.z) * 180 / Math.PI) + 360) % 360;
+  const el = Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
+  document.getElementById('angLbl').textContent = `AZ ${Math.round(az)}° · EL ${Math.round(el)}°`;
 }
 
-// Smooth touch/mouse drag fallback (works even if gyro is blocked)
+// Touch/Mouse drag for Outer Dome Orbit & Desktop Fallback
 let dragging = false, lastX = 0, lastY = 0;
-window.addEventListener('pointerdown', (e) => {
-  if (e.target.tagName === 'BUTTON') return;
+window.addEventListener('pointerdown', e => {
+  if (e.target.closest('.deck')) return;
   dragging = true; lastX = e.clientX; lastY = e.clientY;
 });
-window.addEventListener('pointermove', (e) => {
-  if (!dragging || gyroActive) return;
-  targetYaw -= (e.clientX - lastX) * 0.3;
-  targetPitch -= (e.clientY - lastY) * 0.3;
+window.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
+  if (viewMode === 'outer' || !gyroActive) {
+    orbitYaw -= dx * 0.35;
+    orbitPitch = Math.max(-20, Math.min(85, orbitPitch + dy * 0.3));
+  }
 });
 window.addEventListener('pointerup', () => dragging = false);
 
-// ==================== NON-BLOCKING MOBILE STARTUP ====================
+// ==================== CONTROLS ====================
 document.getElementById('btnStart').onclick = (e) => {
-  const btn = e.target;
-  btn.textContent = 'AR Active';
-  btn.classList.add('ready');
-
-  // 1) Request DeviceOrientation synchronously first (required on iOS Safari)
-  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-    DeviceOrientationEvent.requestPermission()
-      .then(res => {
-        if (res === 'granted') window.addEventListener('deviceorientation', handleOrientation, true);
-      })
-      .catch(() => {});
-  } else {
-    window.addEventListener('deviceorientation', handleOrientation, true);
+  e.target.textContent = 'AR Live';
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(pos => {
+      LAT_DEG = pos.coords.latitude; LON_DEG = pos.coords.longitude;
+      document.getElementById('gpsDot').className = 'dot';
+      document.getElementById('gpsLbl').textContent = `${LAT_DEG.toFixed(3)}°N, ${LON_DEG.toFixed(3)}°E`;
+      rebuildSunTracks(); rebuildFloorShadow();
+    }, () => {});
   }
-
-  // 2) Start camera in background without blocking the UI
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission().then(res => {
+      if (res === 'granted') window.addEventListener('deviceorientation', applyQuaternionOrientation, true);
+    }).catch(() => {});
+  } else {
+    window.addEventListener('deviceorientation', applyQuaternionOrientation, true);
+  }
   if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
     navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
-      .then(stream => {
-        const v = document.getElementById('camVideo');
-        v.srcObject = stream;
-        v.play().catch(() => {});
-        hintEl.textContent = 'Align both circles, aim at building tops & tap "Mark Obstacle".';
-      })
-      .catch(() => {
-        hintEl.textContent = 'Camera blocked (use HTTPS on Netlify) — sky/floor grid still active.';
-      });
-  } else {
-    hintEl.textContent = 'Drag screen to look around · Tap "Mark Obstacle" to test floor shadows.';
+      .then(s => { const v = document.getElementById('camVideo'); v.srcObject = s; v.play().catch(() => {}); })
+      .catch(() => {});
   }
 };
 
 document.getElementById('btnMark').onclick = () => {
-  if (curPitch < 2) {
-    hintEl.textContent = 'Aim up at the building/tree edge above the horizon first.';
-    return;
-  }
-  const az = ((curYaw % 360) + 360) % 360;
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const az = ((Math.atan2(fwd.x, -fwd.z) * 180 / Math.PI) + 360) % 360;
+  const el = Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
+  if (el < 2) return;
   const bin = Math.floor(az / 5) % 72;
   [bin - 1, bin, bin + 1].forEach(i => {
     const idx = (i + 72) % 72;
-    horizonAlt[idx] = Math.max(horizonAlt[idx], curPitch);
+    horizonAlt[idx] = Math.max(horizonAlt[idx], el);
   });
-  rebuildObstaclesAndShadows();
-  hintEl.textContent = `Marked ${Math.round(curPitch)}° at AZ ${Math.round(az)}°. Tilt down to view blue floor shadows.`;
+  rebuildObstacles(); rebuildSunTracks(); rebuildFloorShadow();
 };
 
+document.getElementById('btnView').onclick = (e) => {
+  viewMode = (viewMode === 'inner') ? 'outer' : 'inner';
+  e.target.textContent = (viewMode === 'outer') ? 'Inner AR POV' : 'Outer Dome';
+  e.target.classList.toggle('active', viewMode === 'outer');
+  document.getElementById('camVideo').classList.toggle('hidden', viewMode === 'outer');
+  document.getElementById('reticle').classList.toggle('hidden', viewMode === 'outer');
+};
+
+document.getElementById('btnUnion').onclick = () => {
+  shadowMode = 'union';
+  document.getElementById('btnUnion').classList.add('active');
+  document.getElementById('btnSingle').classList.remove('active');
+  rebuildFloorShadow();
+};
+document.getElementById('btnSingle').onclick = () => {
+  shadowMode = 'single';
+  document.getElementById('btnSingle').classList.add('active');
+  document.getElementById('btnUnion').classList.remove('active');
+  rebuildFloorShadow();
+};
+
+document.getElementById('slMonth').oninput = (e) => {
+  selMonth = parseInt(e.target.value, 10);
+  document.getElementById('mTxt').textContent = MONTH_NAMES[selMonth];
+  rebuildSunTracks(); rebuildFloorShadow();
+};
+document.getElementById('slHour').oninput = (e) => {
+  selHour = parseFloat(e.target.value);
+  const h = Math.floor(selHour), m = (selHour % 1) ? '30' : '00';
+  document.getElementById('hTxt').textContent = `${h > 12 ? h - 12 : h}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+  rebuildSunTracks(); rebuildFloorShadow();
+};
 document.getElementById('btnClear').onclick = () => {
   horizonAlt.fill(0);
-  rebuildObstaclesAndShadows();
-  hintEl.textContent = 'Cleared all obstacle marks.';
+  rebuildObstacles(); rebuildSunTracks(); rebuildFloorShadow();
 };
 
 window.addEventListener('resize', () => {
@@ -435,7 +498,32 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-updateLoop();
+// Initial build
+rebuildObstacles();
+rebuildSunTracks();
+rebuildFloorShadow();
+
+(function renderLoop() {
+  requestAnimationFrame(renderLoop);
+  if (viewMode === 'outer') {
+    const yaw = orbitYaw * Math.PI / 180, pit = orbitPitch * Math.PI / 180;
+    const dist = 48;
+    camera.position.set(
+      dist * Math.cos(pit) * Math.sin(yaw),
+      dist * Math.sin(pit) + 6,
+      dist * Math.cos(pit) * Math.cos(yaw)
+    );
+    camera.lookAt(0, 2, 0);
+  } else if (!gyroActive) {
+    const yaw = orbitYaw * Math.PI / 180, pit = Math.max(-80, Math.min(80, orbitPitch)) * Math.PI / 180;
+    camera.position.set(0, EYE_H, 0);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = -yaw;
+    camera.rotation.x = pit;
+    camera.rotation.z = 0;
+  }
+  renderer.render(scene, camera);
+})();
 </script>
 </body>
 </html>
