@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AR 360° Sun Track & Floor Shadow Scanner</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #041014; color: #e2f1f4; touch-action: none; }
+
+    #camVideo {
+      position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+      background: radial-gradient(circle at 50% 35%, #123647 0%, #071b24 65%, #040d11 100%);
+    }
+    #glCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+
+    /* Two Transparent Coaxial Focus Circles (Parallax / Alignment Lock) */
+    #reticleFixed {
+      position: fixed; left: 50%; top: 50%; width: 82px; height: 82px;
+      transform: translate(-50%, -50%); border-radius: 50%; z-index: 5; pointer-events: none;
+      border: 2px solid rgba(255, 255, 255, 0.72);
+      box-shadow: 0 0 0 1px rgba(0,0,0,0.35), inset 0 0 18px rgba(255,255,255,0.06);
+    }
+    #reticleFixed::after {
+      content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
+      transform: translate(-50%, -50%); border-radius: 50%; background: rgba(255,255,255,0.9);
+    }
+    #reticleFloat {
+      position: fixed; left: 50%; top: 50%; width: 60px; height: 60px;
+      transform: translate(-50%, -50%); border-radius: 50%; z-index: 6; pointer-events: none;
+      border: 2.5px solid rgba(56, 189, 248, 0.92);
+      background: rgba(56, 189, 248, 0.08);
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }
+    #reticleFloat.aligned {
+      border-color: rgba(16, 185, 129, 0.98);
+      background: rgba(16, 185, 129, 0.14);
+      box-shadow: 0 0 22px rgba(16, 185, 129, 0.6);
+    }
+    #reticleFloat.warn {
+      border-color: rgba(250, 204, 21, 0.95);
+      background: rgba(250, 204, 21, 0.1);
+    }
+
+    /* Top Minimal HUD */
+    .topbar {
+      position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 20;
+      display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
+      background: rgba(6, 20, 25, 0.86); border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 99px; padding: 7px 14px; backdrop-filter: blur(12px);
+      white-space: nowrap; font-size: 11.5px; box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+    }
+    .badge { font-weight: 800; letter-spacing: 0.2px; }
+    .badge.ok { color: #34d399; }
+    .badge.off { color: #facc15; }
+    .sep { width: 1px; height: 15px; background: rgba(255,255,255,0.2); }
+
+    /* Non-blocking hint pill */
+    .hint {
+      position: fixed; bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
+      left: 50%; transform: translateX(-50%); z-index: 15;
+      background: rgba(6, 20, 25, 0.8); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 99px; padding: 6px 14px; font-size: 11px; color: #bae6fd;
+      white-space: nowrap; pointer-events: none; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Bottom Action Dock */
+    .dock {
+      position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 20;
+      display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+      background: rgba(6, 20, 25, 0.9); border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 99px; padding: 8px 12px; backdrop-filter: blur(12px);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    button {
+      border: none; border-radius: 99px; padding: 10px 15px; font-size: 12.5px; font-weight: 800;
+      cursor: pointer; white-space: nowrap;
+    }
+    #btnStart { background: #38bdf8; color: #041215; }
+    #btnStart.ready { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56,189,248,0.45); }
+    #btnMark { background: #10b981; color: #041215; }
+    #btnClear { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45); }
+  </style>
+</head>
+<body>
+
+  <video id="camVideo" autoplay playsinline muted webkit-playsinline></video>
+  <canvas id="glCanvas"></canvas>
+
+  <!-- Two Transparent Coaxial Focus Circles -->
+  <div id="reticleFixed"></div>
+  <div id="reticleFloat"></div>
+
+  <div class="topbar">
+    <span id="alignBadge" class="badge off">ALIGN CIRCLES</span>
+    <div class="sep"></div>
+    <span id="headingLbl">AZ: 180° · EL: 14°</span>
+    <div class="sep"></div>
+    <span id="obsLbl">0 Obs</span>
+  </div>
+
+  <div class="hint" id="hint">Tap "Start AR" for live camera + gyro (or drag to look around).</div>
+
+  <div class="dock">
+    <button id="btnStart">Start AR</button>
+    <button id="btnMark">Mark Obstacle</button>
+    <button id="btnClear">Clear</button>
+  </div>
+
+<script>
+// ==================== SOLAR CONFIG (CHENNAI 13°N) ====================
+const LAT_DEG = 12.9196;
+const EYE_HEIGHT_M = 1.5;
+const FLOOR_MAX_R = 14.0;
+const DOME_R = 24.0;
+
+const MONTHS = [
+  { label: 'DEC', decl: -23.44, color: 0x38bdf8, css: '#38bdf8' }, // Winter Solstice
+  { label: 'MAR', decl: 0.0,    color: 0xfacc15, css: '#facc15' }, // Equinox (Mar/Sep)
+  { label: 'JUN', decl: 23.44,  color: 0xfb923c, css: '#fb923c' }  // Summer Solstice
+];
+
+function getSunPos(latDeg, declDeg, hour) {
+  const lat = latDeg * Math.PI / 180;
+  const dec = declDeg * Math.PI / 180;
+  const ha = (hour - 12) * 15 * Math.PI / 180;
+  const sinAlt = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
+  const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+  const cosAz = (Math.sin(dec) - Math.sin(alt) * Math.sin(lat)) / (Math.cos(alt) * Math.cos(lat) || 1e-6);
+  let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
+  if (ha > 0) az = 2 * Math.PI - az;
+  return { azDeg: az * 180 / Math.PI, altDeg: alt * 180 / Math.PI };
+}
+
+function azAltToVec3(azDeg, altDeg, r) {
+  const az = azDeg * Math.PI / 180;
+  const alt = altDeg * Math.PI / 180;
+  return new THREE.Vector3(
+    r * Math.cos(alt) * Math.sin(az),
+    r * Math.sin(alt),
+    -r * Math.cos(alt) * Math.cos(az)
+  );
+}
+
+// ==================== THREE.JS SCENE (SAFE MOBILE INIT) ====================
+const canvas = document.getElementById('glCanvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 300);
+camera.position.set(0, EYE_HEIGHT_M, 0);
+
+// Subtle atmospheric dome ring for spatial depth
+const horizonRing = new THREE.Mesh(
+  new THREE.RingGeometry(DOME_R - 0.15, DOME_R + 0.15, 96),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+);
+horizonRing.rotation.x = -Math.PI / 2;
+horizonRing.position.y = 0.02;
+scene.add(horizonRing);
+
+// 1m x 1m Floating Floor Reference Grid (y = 0)
+const grid = new THREE.GridHelper(24, 24, 0x38bdf8, 0x64748b);
+grid.position.y = 0;
+grid.material.opacity = 0.45;
+grid.material.transparent = true;
+scene.add(grid);
+
+const floorRing = new THREE.Mesh(
+  new THREE.RingGeometry(4.94, 5.02, 72),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
+);
+floorRing.rotation.x = -Math.PI / 2;
+floorRing.position.y = 0.015;
+scene.add(floorRing);
+
+// Crisp high-DPI pill labels
+function makePillSprite(text, color = '#ffffff', bg = 'rgba(6,20,25,0.78)', scale = 1.0) {
+  const c = document.createElement('canvas'); c.width = 320; c.height = 88;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg;
+  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(8, 10, 304, 68, 34); ctx.fill(); }
+  else ctx.fillRect(8, 10, 304, 68);
+  ctx.strokeStyle = color; ctx.lineWidth = 3;
+  if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(8, 10, 304, 68, 34); ctx.stroke(); }
+  ctx.font = '800 32px -apple-system, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff'; ctx.fillText(text, 160, 45);
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(scale * 2.5, scale * 0.68, 1);
+  return sp;
+}
+
+[['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([lbl, az]) => {
+  const sp = makePillSprite(lbl, '#38bdf8', 'rgba(6,20,25,0.75)', 0.9);
+  sp.position.copy(azAltToVec3(az, 3, 18));
+  scene.add(sp);
+});
+
+// ==================== VOLUMETRIC FLOATING 9AM–4PM SUN TRACKS ====================
+const trackGroup = new THREE.Group();
+scene.add(trackGroup);
+
+MONTHS.forEach(m => {
+  const pts = [];
+  for (let h = 9; h <= 16; h += 0.2) {
+    const s = getSunPos(LAT_DEG, m.decl, h);
+    if (s.altDeg > 0) pts.push(azAltToVec3(s.azDeg, s.altDeg, DOME_R));
+  }
+  if (pts.length > 2) {
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tubeGeo = new THREE.TubeGeometry(curve, 64, 0.14, 8, false);
+    const tubeMat = new THREE.MeshBasicMaterial({ color: m.color, transparent: true, opacity: 0.9 });
+    trackGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+  }
+
+  // Hour glowing beads & labels
+  [9, 10, 11, 12, 13, 14, 15, 16].forEach(h => {
+    const s = getSunPos(LAT_DEG, m.decl, h);
+    if (s.altDeg <= 0) return;
+    const p = azAltToVec3(s.azDeg, s.altDeg, DOME_R);
+    const isMajor = (h === 9 || h === 12 || h === 16);
+    const bead = new THREE.Mesh(
+      new THREE.SphereGeometry(isMajor ? 0.36 : 0.2, 12, 12),
+      new THREE.MeshBasicMaterial({ color: m.color })
+    );
+    bead.position.copy(p);
+    trackGroup.add(bead);
+
+    if (isMajor) {
+      const hrStr = h > 12 ? `${h - 12}PM` : (h === 12 ? '12PM' : `${h}AM`);
+      const sp = makePillSprite(`${m.label} ${hrStr}`, m.css, 'rgba(6,20,25,0.82)', 0.65);
+      sp.position.copy(p).add(new THREE.Vector3(0, 1.15, 0));
+      trackGroup.add(sp);
+    }
+  });
+});
+
+// ==================== 360° HORIZON PROFILE & BLUE FLOOR SHADOW POLYGONS ====================
+const horizonAlt = new Float32Array(72); // 5° bins (0°..355°)
+const obstacleGroup = new THREE.Group();
+const shadowGroup = new THREE.Group();
+scene.add(obstacleGroup);
+scene.add(shadowGroup);
+
+function rebuildObstaclesAndShadows() {
+  while (obstacleGroup.children.length) obstacleGroup.remove(obstacleGroup.children[0]);
+  while (shadowGroup.children.length) shadowGroup.remove(shadowGroup.children[0]);
+
+  let obsCount = 0;
+  for (let b = 0; b < 72; b++) {
+    const el = horizonAlt[b];
+    if (el <= 1) continue;
+    obsCount++;
+    const az = b * 5 + 2.5;
+    const p = azAltToVec3(az, el, DOME_R - 1.5);
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, Math.max(0.6, p.y), 0.35),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.38 })
+    );
+    wall.position.set(p.x, p.y / 2, p.z);
+    wall.lookAt(0, p.y / 2, 0);
+    obstacleGroup.add(wall);
+  }
+  document.getElementById('obsLbl').textContent = `${obsCount} Obs`;
+
+  // Blue Shadow Polygons stamped on the floor grid with Month + Hour
+  MONTHS.forEach(m => {
+    for (let h = 9; h <= 16; h++) {
+      const s = getSunPos(LAT_DEG, m.decl, h);
+      if (s.altDeg <= 2) continue;
+      const bin = Math.floor((((s.azDeg % 360) + 360) % 360) / 5) % 72;
+      if (s.altDeg >= horizonAlt[bin]) continue;
+
+      const shAz = ((s.azDeg + 180) % 360) * Math.PI / 180;
+      const len = Math.min(FLOOR_MAX_R, EYE_HEIGHT_M / Math.tan(s.altDeg * Math.PI / 180) + 2.2);
+      const halfW = 0.72;
+      const dx = Math.sin(shAz), dz = -Math.cos(shAz);
+      const px = -dz, pz = dx;
+
+      const shape = new THREE.Shape();
+      shape.moveTo(px * halfW, -pz * halfW);
+      shape.lineTo(-px * halfW, pz * halfW);
+      shape.lineTo(dx * len - px * (halfW * 1.35), -(dz * len - pz * (halfW * 1.35)));
+      shape.lineTo(dx * len + px * (halfW * 1.35), -(dz * len + pz * (halfW * 1.35)));
+      shape.closePath();
+
+      const geo = new THREE.ShapeGeometry(shape);
+      geo.rotateX(-Math.PI / 2);
+      const poly = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0x2563eb, transparent: true, opacity: 0.42, side: THREE.DoubleSide
+      }));
+      poly.position.y = 0.04;
+      shadowGroup.add(poly);
+
+      const hrStr = h > 12 ? `${h - 12}PM` : (h === 12 ? '12PM' : `${h}AM`);
+      const sp = makePillSprite(`${m.label} ${hrStr}`, '#60a5fa', 'rgba(30, 58, 138, 0.9)', 0.5);
+      const mid = Math.min(FLOOR_MAX_R - 1, len * 0.62);
+      sp.position.set(dx * mid, 0.35, dz * mid);
+      shadowGroup.add(sp);
+    }
+  });
+}
+
+// ==================== SMOOTH GYRO + TWO COAXIAL FOCUS CIRCLES ====================
+let targetYaw = 180, targetPitch = 14, targetRoll = 0;
+let curYaw = 180, curPitch = 14, curRoll = 0;
+let gyroActive = false;
+
+const reticleFloat = document.getElementById('reticleFloat');
+const alignBadge = document.getElementById('alignBadge');
+const headingLbl = document.getElementById('headingLbl');
+const hintEl = document.getElementById('hint');
+
+function angleLerp(a, b, t) {
+  let d = ((b - a + 540) % 360) - 180;
+  return a + d * t;
+}
+
+function updateLoop() {
+  requestAnimationFrame(updateLoop);
+
+  // Smooth damping prevents mobile compass jitter
+  curYaw = angleLerp(curYaw, targetYaw, 0.18);
+  curPitch = curPitch + (targetPitch - curPitch) * 0.18;
+  curRoll = curRoll + (targetRoll - curRoll) * 0.18;
+
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = -(curYaw * Math.PI / 180);
+  camera.rotation.x = Math.max(-85, Math.min(85, curPitch)) * Math.PI / 180;
+  camera.rotation.z = -(curRoll * Math.PI / 180);
+
+  // Two-circle parallax lock: floats off-center whenever phone tilts/rolls
+  const dx = Math.max(-44, Math.min(44, curRoll * 2.4));
+  const dy = Math.max(-18, Math.min(18, (gyroActive ? 0 : 0)));
+  reticleFloat.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+
+  const aligned = Math.abs(curRoll) <= 5.5;
+  reticleFloat.classList.toggle('aligned', aligned);
+  reticleFloat.classList.toggle('warn', !aligned);
+  alignBadge.textContent = aligned ? 'ALIGNED ✓' : `TILT ${curRoll.toFixed(0)}°`;
+  alignBadge.className = aligned ? 'badge ok' : 'badge off';
+
+  const azDisp = ((Math.round(curYaw) % 360) + 360) % 360;
+  headingLbl.textContent = `AZ: ${azDisp}° · EL: ${Math.round(curPitch)}°`;
+
+  renderer.render(scene, camera);
+}
+
+function handleOrientation(e) {
+  if (e.alpha === null || e.beta === null) return;
+  gyroActive = true;
+  targetYaw = (typeof e.webkitCompassHeading === 'number') ? e.webkitCompassHeading : (360 - e.alpha);
+  targetPitch = e.beta - 90;
+  targetRoll = e.gamma || 0;
+}
+
+// Smooth touch/mouse drag fallback (works even if gyro is blocked)
+let dragging = false, lastX = 0, lastY = 0;
+window.addEventListener('pointerdown', (e) => {
+  if (e.target.tagName === 'BUTTON') return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!dragging || gyroActive) return;
+  targetYaw -= (e.clientX - lastX) * 0.3;
+  targetPitch -= (e.clientY - lastY) * 0.3;
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointerup', () => dragging = false);
+
+// ==================== NON-BLOCKING MOBILE STARTUP ====================
+document.getElementById('btnStart').onclick = (e) => {
+  const btn = e.target;
+  btn.textContent = 'AR Active';
+  btn.classList.add('ready');
+
+  // 1) Request DeviceOrientation synchronously first (required on iOS Safari)
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission()
+      .then(res => {
+        if (res === 'granted') window.addEventListener('deviceorientation', handleOrientation, true);
+      })
+      .catch(() => {});
+  } else {
+    window.addEventListener('deviceorientation', handleOrientation, true);
+  }
+
+  // 2) Start camera in background without blocking the UI
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then(stream => {
+        const v = document.getElementById('camVideo');
+        v.srcObject = stream;
+        v.play().catch(() => {});
+        hintEl.textContent = 'Align both circles, aim at building tops & tap "Mark Obstacle".';
+      })
+      .catch(() => {
+        hintEl.textContent = 'Camera blocked (use HTTPS on Netlify) — sky/floor grid still active.';
+      });
+  } else {
+    hintEl.textContent = 'Drag screen to look around · Tap "Mark Obstacle" to test floor shadows.';
+  }
+};
+
+document.getElementById('btnMark').onclick = () => {
+  if (curPitch < 2) {
+    hintEl.textContent = 'Aim up at the building/tree edge above the horizon first.';
+    return;
+  }
+  const az = ((curYaw % 360) + 360) % 360;
+  const bin = Math.floor(az / 5) % 72;
+  [bin - 1, bin, bin + 1].forEach(i => {
+    const idx = (i + 72) % 72;
+    horizonAlt[idx] = Math.max(horizonAlt[idx], curPitch);
+  });
+  rebuildObstaclesAndShadows();
+  hintEl.textContent = `Marked ${Math.round(curPitch)}° at AZ ${Math.round(az)}°. Tilt down to view blue floor shadows.`;
+};
+
+document.getElementById('btnClear').onclick = () => {
+  horizonAlt.fill(0);
+  rebuildObstaclesAndShadows();
+  hintEl.textContent = 'Cleared all obstacle marks.';
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+updateLoop();
+</script>
+</body>
+</html>
